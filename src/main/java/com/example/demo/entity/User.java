@@ -16,7 +16,7 @@ public class User {
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
 
-    @TableField("email")
+    @TableField("email")//数据库字段名
     private String email;
 
     @TableField("password")

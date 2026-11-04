@@ -1,32 +1,8 @@
-//package com.example.demo.controller;
-//
-//
-//import com.example.demo.common.Result;
-//
-//import com.example.demo.dto.request.RegisterRequest;
-//import org.springframework.web.bind.annotation.*;
-//
-//@RestController
-//@RequestMapping("/api/auth")
-//
-//public class AuthController {
-//
-//    @PostMapping("/register")
-//    public Result<Void> register(@RequestBody RegisterRequest request) {
-//
-//        // 获取前端传来的数据
-//        String email = request.getEmail();
-//        String password = request.getPassword();
-//
-//        System.out.println("邮箱：" + email);
-//        System.out.println("密码：" + password);
-//
-//        return Result.success("注册成功", null);
-//    }
-//}
+
 package com.example.demo.controller;
 
 import com.example.demo.common.Result;
+import com.example.demo.dto.request.LoginRequest;
 import com.example.demo.dto.request.RegisterRequest;
 import com.example.demo.service.UserService;
 
@@ -45,7 +21,10 @@ public class AuthController {
 
     @PostMapping("/register")
     public Result<Void> register(@RequestBody RegisterRequest request) {
-
+        String email = request.getEmail();
+        String password = request.getPassword();
+        System.out.println("邮箱：" + email);
+        System.out.println("密码：" + password);
         // 将 DTO 交给 Service 处理注册业务
         boolean result = userService.register(request);
 
@@ -55,4 +34,15 @@ public class AuthController {
 
         return Result.success("注册成功", null);
     }
+    @PostMapping("/login")
+    public Result<Void> login(@RequestBody LoginRequest request) {
+        String email = request.getEmail();
+        String password = request.getPassword();
+        System.out.println("邮箱：" + email);
+        System.out.println("密码：" + password);
+
+
+        return Result.success("登录成功", null);
+    }
+
 }
