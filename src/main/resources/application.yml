@@ -8,3 +8,7 @@ spring:
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+jwt:
+  secret: lLb2ASLPhHXxRCiuLq8hNi8DeJgKpBPbhT2+CSjJbyo=
+  expiration: 86400000

@@ -43,6 +43,7 @@
 package com.example.demo.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.example.demo.dto.request.LoginRequest;
 import com.example.demo.dto.request.RegisterRequest;
 import com.example.demo.entity.User;
 import com.example.demo.mapper.UserMapper;
@@ -88,5 +89,36 @@ public class UserServiceImpl implements UserService {
 
         // 第四步：保存到数据库
         return userMapper.insert(user) > 0;
+    }
+
+
+    @Override
+    public User login(LoginRequest request) {
+        // 第一步：根据邮箱查询用户
+        LambdaQueryWrapper<User> wrapper =
+                new LambdaQueryWrapper<>();
+
+        wrapper.eq(User::getEmail, request.getEmail());
+
+        User user = userMapper.selectOne(wrapper);
+
+        // 第二步：判断用户是否存在
+        if (user == null) {
+            return null;
+        }
+
+        // 第三步：验证密码是否正确
+        boolean matches = passwordEncoder.matches(
+                request.getPassword(),
+                user.getPassword()
+        );
+
+        // 第四步：密码错误返回 null
+        if (!matches) {
+            return null;
+        }
+
+        // 第五步：返回用户对象
+        return user;
     }
 }
