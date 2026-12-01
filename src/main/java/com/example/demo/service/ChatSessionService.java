@@ -12,4 +12,6 @@ public interface ChatSessionService {
 
     // 查询指定用户的所有聊天会话
     List<ChatSession> getUserSessions(Long userId);
+    // 更新会话标题
+    void updateSessionTitle(Long userId, Long sessionId, String title);
 }

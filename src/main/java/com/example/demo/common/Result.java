@@ -14,7 +14,7 @@ public class Result<T> {
         this.msg = msg;
         this.data = data;
     }
-
+ 
     // 成功
     public static <T> Result<T> success(String msg, T data) {
         return new Result<>(200, msg, data);
@@ -23,6 +23,10 @@ public class Result<T> {
     // 失败
     public static <T> Result<T> error(Integer code, String msg) {
         return new Result<>(code, msg, null);
+    }
+    // 在你现有的 Result 类里加这一个方法
+    public static <T> Result<T> error(ResultCode resultCode) {
+        return new Result<>(resultCode.getCode(), resultCode.getMessage(), null);
     }
 
     public Integer getCode() {

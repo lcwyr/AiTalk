@@ -60,4 +60,31 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 
         return chatSessionMapper.selectList(wrapper);
     }
+
+    // 更新会话标题
+    @Override
+    public void updateSessionTitle(Long userId, Long sessionId, String title) {
+
+        LambdaQueryWrapper<ChatSession> wrapper =
+                new LambdaQueryWrapper<>();
+
+        // 必须同时匹配会话 ID 和用户 ID
+        wrapper.eq(ChatSession::getId, sessionId);
+        wrapper.eq(ChatSession::getUserId, userId);
+
+        ChatSession session = chatSessionMapper.selectOne(wrapper);
+
+        if (session == null) {
+            throw new RuntimeException("会话不存在或无权访问");
+        }
+
+        // 修改标题
+        session.setTitle(title);
+
+        // 更新会话时间
+        session.setUpdatedAt(LocalDateTime.now());
+
+        // 保存修改
+        chatSessionMapper.updateById(session);
+    }
 }

@@ -2,13 +2,37 @@ spring:
   datasource:
     url: jdbc:mysql://127.0.0.1:3306/aitalk?useUnicode=true&characterEncoding=utf8&serverTimezone=GMT%2B8
     username: root
-    password: 123456
+    password: ${DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
+  ai:
+    openai:
+      base-url: https://api.siliconflow.cn/v1
+      api-key: ${SILICONFLOW_API_KEY}
+      chat:
+        model: Qwen/Qwen2.5-7B-Instruct
+
+#        向量模型：把文字，图像转化成向量
+      embedding:
+        model: BAAI/bge-m3
+    # Qdrant 向量数据库
+    vectorstore:
+      qdrant:
+        host: localhost
+        port: 6334
+        collection-name: aitalk_memories
+        content-field-name: content
+        use-tls: false
+        initialize-schema: true
+
+
+  profiles:
+    active: local
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
 
 jwt:
-  secret: lLb2ASLPhHXxRCiuLq8hNi8DeJgKpBPbhT2+CSjJbyo=
+  secret: ${JWT_SECRET}
   expiration: 86400000
+

@@ -49,4 +49,5 @@ public class SessionController {
 
         return Result.success("查询成功", sessions);
     }
+
 }

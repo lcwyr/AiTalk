@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    password: 123456
+
+  ai:
+    openai:
+      api-key: sk-pjrcqyeahgnyntnbnuuhncqfhvuasuxqdcssgixpmowfvqvx
+
+
+jwt:
+  secret: lLb2ASLPhHXxRCiuLq8hNi8DeJgKpBPbhT2+CSjJbyo=

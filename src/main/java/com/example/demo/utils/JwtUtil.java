@@ -1,8 +1,4 @@
 package com.example.demo.utils;
-
-
-
-
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
@@ -21,6 +17,7 @@ public class JwtUtil {
     private final long expiration;
 
     // 构造方法注入配置
+    //从配置文件读取数据
     public JwtUtil(
             @Value("${jwt.secret}") String secret,
             @Value("${jwt.expiration}") long expiration) {
