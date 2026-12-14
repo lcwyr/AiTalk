@@ -4,6 +4,7 @@ import com.example.demo.service.MemoryService;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder; // 新增导入
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -27,53 +28,91 @@ public class MemoryServiceImpl implements MemoryService {
             String userId,
             String content,
             String memoryType,
+            String memoryKey,
             String sourceSessionId,
             int importance
     ) {
+        // 1. 根据用户ID、类型、Key生成固定ID（这个逻辑不变）
+        String memoryId = UUID.nameUUIDFromBytes(
+                (userId + "|" + memoryType + "|" + memoryKey)
+                        .getBytes(StandardCharsets.UTF_8)
+        ).toString();
 
-        // 1. 创建记忆的元数据
+        // 2. 【核心修改】查询是否已存在该记忆，以决定 createdAt
+        String createdAt = LocalDateTime.now().toString(); // 默认当前时间（适用于新增）
+
+        // 使用 Spring AI 的过滤器构建器，按 ID 精确查找
+        FilterExpressionBuilder b = new FilterExpressionBuilder();
+        List<Document> existingDocs = vectorStore.similaritySearch(
+                SearchRequest.builder()
+                        .query(content) // 查询文本随便给一个，因为我们主要靠 filter 过滤
+                        .topK(1)
+                        .filterExpression(b.eq("id", memoryId).build()) // 按 ID 过滤
+                        .build()
+        );
+
+        // 如果查到了，说明是更新操作，复用旧的 createdAt
+        if (existingDocs != null && !existingDocs.isEmpty()) {
+            Object oldCreatedAt = existingDocs.get(0).getMetadata().get("createdAt");
+            if (oldCreatedAt != null) {
+                createdAt = oldCreatedAt.toString();
+            }
+        }
+
+        // 3. 创建记忆的元数据
         Map<String, Object> metadata = new HashMap<>();
-
         metadata.put("userId", userId);
         metadata.put("memoryType", memoryType);
         metadata.put("importance", importance);
-        metadata.put("createdAt", LocalDateTime.now().toString());
-        metadata.put("updatedAt", LocalDateTime.now().toString());
+        metadata.put("createdAt", createdAt); // 【修改点】使用上面判断好的 createdAt
+        metadata.put("updatedAt", LocalDateTime.now().toString()); // 每次更新都刷新
+        metadata.put("memoryKey", memoryKey);
 
         if (sourceSessionId != null) {
             metadata.put("sourceSessionId", sourceSessionId);
         }
 
-        // 2. 标准化记忆内容
-        String normalizedContent = content.trim()
-                .replaceAll("\\s+", " ");
+        // 4. 标准化记忆内容
+        String normalizedContent = content.trim().replaceAll("\\s+", " ");
 
-        // 3. 根据用户ID和记忆内容生成固定ID
-        String memoryId = UUID.nameUUIDFromBytes(
-                (userId + "|" + normalizedContent)
-                        .getBytes(StandardCharsets.UTF_8)
-        ).toString();
-
-        // 4. 创建记忆文档
+        // 5. 创建记忆文档并保存（覆盖写入）
         Document document = Document.builder()
                 .id(memoryId)
-                .text(content)
+                .text(normalizedContent)
                 .metadata(metadata)
                 .build();
-        // 3. 保存到 Qdrant
+
         vectorStore.add(List.of(document));
+    }
+
+    @Override
+    public List<Document> searchMemoryByKey(
+            String userId,
+            String memoryType,
+            String memoryKey
+    ) {
+        SearchRequest request = SearchRequest.builder()
+                .query(memoryKey)
+                .topK(1)
+                .filterExpression(
+                        "userId == '" + userId +
+                                "' && memoryType == '" + memoryType +
+                                "' && memoryKey == '" + memoryKey + "'"
+                )
+                .build();
+
+        return vectorStore.similaritySearch(request);
     }
     @Override
     public List<Document> searchMemory(String userId, String query) {
-
-        // 1. 创建检索请求
         SearchRequest request = SearchRequest.builder()
                 .query(query)
                 .topK(5)
+                // 根据实际 Embedding 模型调整，通常 0.65 ~ 0.75 之间较稳妥
+                .similarityThreshold(0.70)
                 .filterExpression("userId == '" + userId + "'")
                 .build();
 
-        // 2. 执行向量相似度检索
         return vectorStore.similaritySearch(request);
     }
 }

@@ -7,192 +7,203 @@ import com.example.demo.entity.ChatSession;
 import com.example.demo.mapper.ChatMessageMapper;
 import com.example.demo.mapper.ChatSessionMapper;
 import com.example.demo.service.ChatService;
+import com.example.demo.service.MemoryService;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 
-
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 @Service
 public class ChatServiceImpl implements ChatService {
 
+    /** 短期记忆保留最近多少条历史消息（不含当前刚发出的这条） */
+    private static final int SHORT_TERM_HISTORY_LIMIT = 10;
+
     private final ChatClient chatClient;
     private final ChatMessageMapper chatMessageMapper;
-
     private final ChatSessionMapper chatSessionMapper;
+    private final MemoryService memoryService;
 
-    // 注入 ChatClient.Builder
-    public ChatServiceImpl(ChatClient.Builder builder,ChatMessageMapper chatMessageMapper,
-                           ChatSessionMapper chatSessionMapper) {
+    public ChatServiceImpl(
+            ChatClient.Builder builder,
+            ChatMessageMapper chatMessageMapper,
+            ChatSessionMapper chatSessionMapper,
+            MemoryService memoryService
+    ) {
         this.chatClient = builder.build();
         this.chatMessageMapper = chatMessageMapper;
         this.chatSessionMapper = chatSessionMapper;
+        this.memoryService = memoryService;
     }
 
     @Override
     @Transactional
     public String chat(Long userId, Long sessionId, String content) {
+        ChatSession session = validateAndUpdateTitle(userId, sessionId, content);
 
-        // 调用 AI 模型，等待完整回答
-        // 1. 查询会话，验证会话是否属于当前用户
-        LambdaQueryWrapper<ChatSession> wrapper =
-                new LambdaQueryWrapper<>();
-
-        wrapper.eq(ChatSession::getId, sessionId);
-        wrapper.eq(ChatSession::getUserId, userId);
-
-        ChatSession session =
-                chatSessionMapper.selectOne(wrapper);
-
-        if (session == null) {
-            throw new RuntimeException("会话不存在或无权访问");
-        }
-        // 如果是第一次聊天，就使用第一条消息作为标题
-        if ("新对话".equals(session.getTitle())) {
-
-            String title = content.trim();
-
-            // 最多保留 20 个 Unicode 字符
-            int count = title.codePointCount(0, title.length());
-
-            if (count > 20) {
-                int endIndex = title.offsetByCodePoints(0, 20);
-                title = title.substring(0, endIndex) + "…";
-            }
-
-            chatSessionMapper.update(
-                    null,
-                    new LambdaUpdateWrapper<ChatSession>()
-                            .eq(ChatSession::getId, sessionId)
-                            .eq(ChatSession::getUserId, userId)
-                            .set(ChatSession::getTitle, title)
-                            .set(ChatSession::getUpdatedAt, LocalDateTime.now())
-            );
-
-            session.setTitle(title);
-        }
-        // 2. 创建用户消息对象
+        // 1. 保存当前用户消息
         ChatMessage userMessage = new ChatMessage();
-
         userMessage.setSessionId(sessionId);
         userMessage.setRole("user");
         userMessage.setContent(content);
         userMessage.setCreatedAt(LocalDateTime.now());
-
-        // 3. 保存用户消息
         chatMessageMapper.insert(userMessage);
 
-        // 4. 调用 AI 模型
+        // 2. 构建包含【长期记忆 + 短期历史 + 当前提问】的消息列表
+        List<Message> messages = buildPromptMessages(userId, sessionId, userMessage.getId(), content);
+
+        // 3. 调用模型
         String response = chatClient.prompt()
-                .user(content)
+                .messages(messages)
                 .call()
                 .content();
 
-        // 5. 创建 AI 消息对象
-        ChatMessage aiMessage = new ChatMessage();
-
-        aiMessage.setSessionId(sessionId);
-        aiMessage.setRole("assistant");
-        aiMessage.setContent(response);
-        aiMessage.setCreatedAt(LocalDateTime.now());
-
-        // 6. 保存 AI 消息
-        chatMessageMapper.insert(aiMessage);
-
-        // 7. 更新会话更新时间
-        session.setUpdatedAt(LocalDateTime.now());
-        chatSessionMapper.updateById(session);
-
-        // 8. 返回 AI 回答
+        // 4. 保存 AI 回复并更新会话时间
+        saveAssistantReplyAndTouchSession(session, response);
 
         return response;
     }
 
-
     @Override
     public Flux<String> streamChat(Long userId, Long sessionId, String content) {
+        ChatSession session = validateAndUpdateTitle(userId, sessionId, content);
 
-        // 1. 查询会话，验证会话是否属于当前用户
-        LambdaQueryWrapper<ChatSession> wrapper =
-                new LambdaQueryWrapper<>();
+        // 1. 保存当前用户消息
+        ChatMessage userMessage = new ChatMessage();
+        userMessage.setSessionId(sessionId);
+        userMessage.setRole("user");
+        userMessage.setContent(content);
+        userMessage.setCreatedAt(LocalDateTime.now());
+        chatMessageMapper.insert(userMessage);
 
-        wrapper.eq(ChatSession::getId, sessionId);
-        wrapper.eq(ChatSession::getUserId, userId);
+        // 2. 构建包含【长期记忆 + 短期历史 + 当前提问】的消息列表
+        List<Message> messages = buildPromptMessages(userId, sessionId, userMessage.getId(), content);
+
+        // 3. 流式调用并累积完整回复，结束后落库
+        StringBuilder fullResponse = new StringBuilder();
+
+        return chatClient.prompt()
+                .messages(messages)
+                .stream()
+                .content()
+                .doOnNext(fullResponse::append)
+                .doOnComplete(() -> saveAssistantReplyAndTouchSession(session, fullResponse.toString()));
+    }
+
+    /**
+     * 校验会话归属，并在首轮对话时更新会话标题
+     */
+    private ChatSession validateAndUpdateTitle(Long userId, Long sessionId, String content) {
+        LambdaQueryWrapper<ChatSession> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(ChatSession::getId, sessionId)
+                .eq(ChatSession::getUserId, userId);
 
         ChatSession session = chatSessionMapper.selectOne(wrapper);
-
         if (session == null) {
             throw new RuntimeException("会话不存在或无权访问");
         }
 
-        // 2. 如果是第一次聊天，使用第一条消息作为会话标题
         if ("新对话".equals(session.getTitle())) {
-
             String title = content.trim();
-
-            // 最多保留 20 个 Unicode 字符
             int count = title.codePointCount(0, title.length());
-
             if (count > 20) {
                 int endIndex = title.offsetByCodePoints(0, 20);
                 title = title.substring(0, endIndex) + "…";
             }
 
+            LocalDateTime now = LocalDateTime.now();
             chatSessionMapper.update(
                     null,
                     new LambdaUpdateWrapper<ChatSession>()
                             .eq(ChatSession::getId, sessionId)
                             .eq(ChatSession::getUserId, userId)
                             .set(ChatSession::getTitle, title)
-                            .set(ChatSession::getUpdatedAt, LocalDateTime.now())
+                            .set(ChatSession::getUpdatedAt, now)
             );
-
             session.setTitle(title);
+            session.setUpdatedAt(now);
         }
 
-        // 3. 创建用户消息
-        ChatMessage userMessage = new ChatMessage();
-
-        userMessage.setSessionId(sessionId);
-        userMessage.setRole("user");
-        userMessage.setContent(content);
-        userMessage.setCreatedAt(LocalDateTime.now());
-
-        // 4. 先保存用户消息
-        chatMessageMapper.insert(userMessage);
-
-        // 5. 用于累积 AI 的完整回答
-        StringBuilder fullResponse = new StringBuilder();
-
-        // 6. 调用 AI，获取流式回答
-        return chatClient.prompt()
-                .user(content)
-                .stream()
-                .content()
-
-                // 每收到一段文本，就累积起来
-                .doOnNext(fullResponse::append)
-
-                // AI 完成回答后，保存完整回答
-                .doOnComplete(() -> {
-
-                    ChatMessage aiMessage = new ChatMessage();
-
-                    aiMessage.setSessionId(sessionId);
-                    aiMessage.setRole("assistant");
-                    aiMessage.setContent(fullResponse.toString());
-                    aiMessage.setCreatedAt(LocalDateTime.now());
-
-                    // 保存 AI 消息
-                    chatMessageMapper.insert(aiMessage);
-
-                    // 更新会话更新时间
-                    session.setUpdatedAt(LocalDateTime.now());
-                    chatSessionMapper.updateById(session);
-                });
+        return session;
     }
 
+    /**
+     * 组装 System（长期记忆） + 短期历史消息 + 当前用户消息
+     */
+    private List<Message> buildPromptMessages(
+            Long userId,
+            Long sessionId,
+            Long currentUserMessageId,
+            String currentContent
+    ) {
+        List<Message> messages = new ArrayList<>();
 
+        // A. 检索向量库长期记忆
+        List<Document> memories = memoryService.searchMemory(String.valueOf(userId), currentContent);
+        StringBuilder memoryText = new StringBuilder();
+        if (memories != null && !memories.isEmpty()) {
+            for (Document doc : memories) {
+                memoryText.append("- ").append(doc.getText()).append("\n");
+            }
+        }
+
+        String systemPrompt = """
+                你是一个有帮助的 AI 助手。
+                以下是与当前用户相关的长期记忆（仅在确实相关时参考，不要强行套用或编造）：
+                %s
+                请结合当前会话上下文准确回答用户问题。
+                """.formatted(memoryText.length() == 0 ? "（暂无相关长期记忆）" : memoryText.toString());
+
+        messages.add(new SystemMessage(systemPrompt));
+
+        // B. 查询当前会话的短期历史消息（排除刚插入的当前消息）
+        LambdaQueryWrapper<ChatMessage> historyWrapper = new LambdaQueryWrapper<>();
+        historyWrapper.eq(ChatMessage::getSessionId, sessionId);
+        if (currentUserMessageId != null) {
+            historyWrapper.ne(ChatMessage::getId, currentUserMessageId);
+        }
+        historyWrapper.orderByDesc(ChatMessage::getId)
+                .last("LIMIT " + SHORT_TERM_HISTORY_LIMIT);
+
+        List<ChatMessage> recentMessages = chatMessageMapper.selectList(historyWrapper);
+        Collections.reverse(recentMessages); // 恢复为从旧到新的对话顺序
+
+        for (ChatMessage msg : recentMessages) {
+            if ("user".equalsIgnoreCase(msg.getRole())) {
+                messages.add(new UserMessage(msg.getContent()));
+            } else if ("assistant".equalsIgnoreCase(msg.getRole())) {
+                messages.add(new AssistantMessage(msg.getContent()));
+            }
+        }
+
+        // C. 追加当前用户提问
+        messages.add(new UserMessage(currentContent));
+
+        return messages;
+    }
+
+    /**
+     * 保存 AI 回复并刷新会话更新时间
+     */
+    private void saveAssistantReplyAndTouchSession(ChatSession session, String replyContent) {
+        ChatMessage aiMessage = new ChatMessage();
+        aiMessage.setSessionId(session.getId());
+        aiMessage.setRole("assistant");
+        aiMessage.setContent(replyContent);
+        aiMessage.setCreatedAt(LocalDateTime.now());
+        chatMessageMapper.insert(aiMessage);
+
+        session.setUpdatedAt(LocalDateTime.now());
+        chatSessionMapper.updateById(session);
+    }
 }
