@@ -9,10 +9,14 @@ spring:
     openai:
       base-url: https://api.siliconflow.cn/v1
       api-key: ${SILICONFLOW_API_KEY}
+      # 单次模型调用的总超时（默认 60s，底层是 OkHttp 的 callTimeout，流式调用按全程计时）
+      timeout: 5m
       chat:
         model: Qwen/Qwen2.5-7B-Instruct
+        options:
+          temperature: 0.7
 
-#        向量模型：把文字，图像转化成向量
+      # 向量模型：把文字转化成向量
       embedding:
         model: BAAI/bge-m3
     # Qdrant 向量数据库
@@ -28,6 +32,12 @@ spring:
 
   profiles:
     active: local
+
+  servlet:
+    multipart:
+      # 聊天图片上传大小限制
+      max-file-size: 10MB
+      max-request-size: 40MB
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
@@ -36,3 +46,48 @@ jwt:
   secret: ${JWT_SECRET}
   expiration: 86400000
 
+app:
+  # 聊天图片保存目录（相对后端启动目录，通过 /uploads/** 访问）
+  upload:
+    dir: uploads
+  ai:
+    # 默认模型（前端未传 model 时使用）
+    default-model: Qwen/Qwen2.5-7B-Instruct
+    system-prompt: >-
+      如实回答
+
+#      你是 AiTalk 的 AI 助手，请使用简体中文回答。
+#      回答要准确、简洁、有条理；涉及代码时使用 Markdown 代码块。
+#      不确定的信息要如实说明，不要编造。
+    # 可选模型，新增模型只需在这里追加，不需要改代码
+    # type: text / reasoning / translate / vision / ocr
+    models:
+      - id: Qwen/Qwen2.5-7B-Instruct
+        label: Qwen2.5 7B
+        type: text
+        description: 通用对话，速度快，默认模型
+      - id: Qwen/Qwen2.5-14B-Instruct
+        label: Qwen2.5 14B
+        type: text
+        description: 更强的理解与生成能力
+      - id: Qwen/Qwen2.5-72B-Instruct
+        label: Qwen2.5 72B
+        type: text
+        description: 旗舰效果，响应较慢
+      - id: THUDM/GLM-4-9B-0414
+        label: GLM-4 9B
+        type: text
+        description: 智谱 GLM-4 对话模型
+      - id: THUDM/GLM-Z1-9B-0414
+        label: GLM-Z1 9B 推理
+        type: reasoning
+        description: 推理增强，适合复杂问题
+      - id: tencent/Hunyuan-MT-7B
+        label: 混元翻译 7B
+        type: translate
+        description: 多语言翻译专用
+      - id: Qwen/Qwen3-VL-8B-Instruct
+        label: Qwen3-VL 8B
+        type: vision
+        description: 图文理解，支持多模态
+    

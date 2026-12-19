@@ -2,7 +2,9 @@
 package com.example.demo.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.example.demo.entity.ChatMessage;
 import com.example.demo.entity.ChatSession;
+import com.example.demo.mapper.ChatMessageMapper;
 import com.example.demo.mapper.ChatSessionMapper;
 import com.example.demo.service.ChatSessionService;
 import org.springframework.stereotype.Service;
@@ -14,10 +16,13 @@ import java.util.List;
 public class ChatSessionServiceImpl implements ChatSessionService {
 
     private final ChatSessionMapper chatSessionMapper;
+    private final ChatMessageMapper chatMessageMapper;
 
     // 构造方法注入 Mapper
-    public ChatSessionServiceImpl(ChatSessionMapper chatSessionMapper) {
+    public ChatSessionServiceImpl(ChatSessionMapper chatSessionMapper,
+            ChatMessageMapper chatMessageMapper) {
         this.chatSessionMapper = chatSessionMapper;
+        this.chatMessageMapper = chatMessageMapper;
     }
 
     // 创建聊天会话
@@ -49,8 +54,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     @Override
     public List<ChatSession> getUserSessions(Long userId) {
 
-        LambdaQueryWrapper<ChatSession> wrapper =
-                new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<ChatSession> wrapper = new LambdaQueryWrapper<>();
 
         // 查询属于当前用户的会话
         wrapper.eq(ChatSession::getUserId, userId);
@@ -65,8 +69,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     @Override
     public void updateSessionTitle(Long userId, Long sessionId, String title) {
 
-        LambdaQueryWrapper<ChatSession> wrapper =
-                new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<ChatSession> wrapper = new LambdaQueryWrapper<>();
 
         // 必须同时匹配会话 ID 和用户 ID
         wrapper.eq(ChatSession::getId, sessionId);
@@ -86,5 +89,27 @@ public class ChatSessionServiceImpl implements ChatSessionService {
 
         // 保存修改
         chatSessionMapper.updateById(session);
+    }
+
+    // 删除会话及其消息，只能删自己的会话
+    @Override
+    public void deleteSession(Long userId, Long sessionId) {
+
+        LambdaQueryWrapper<ChatSession> wrapper = new LambdaQueryWrapper<>();
+
+        wrapper.eq(ChatSession::getId, sessionId);
+        wrapper.eq(ChatSession::getUserId, userId);
+
+        ChatSession session = chatSessionMapper.selectOne(wrapper);
+
+        if (session == null) {
+            throw new IllegalArgumentException("会话不存在或无权访问");
+        }
+
+        // 先删消息，避免留下孤儿数据
+        chatMessageMapper.delete(new LambdaQueryWrapper<ChatMessage>()
+                .eq(ChatMessage::getSessionId, sessionId));
+
+        chatSessionMapper.deleteById(sessionId);
     }
 }

@@ -50,4 +50,17 @@ public class SessionController {
         return Result.success("查询成功", sessions);
     }
 
+    // 删除会话（连同会话内的所有消息）
+    @DeleteMapping("/{id}")
+    public Result<Void> deleteSession(
+            @PathVariable("id") Long id,
+            HttpServletRequest request) {
+
+        Long userId = (Long) request.getAttribute("userId");
+
+        chatSessionService.deleteSession(userId, id);
+
+        return Result.success("删除成功", null);
+    }
+
 }

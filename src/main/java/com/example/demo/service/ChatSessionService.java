@@ -14,4 +14,7 @@ public interface ChatSessionService {
     List<ChatSession> getUserSessions(Long userId);
     // 更新会话标题
     void updateSessionTitle(Long userId, Long sessionId, String title);
+
+    // 删除会话及其全部消息
+    void deleteSession(Long userId, Long sessionId);
 }

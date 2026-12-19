@@ -2,14 +2,17 @@
 package com.example.demo.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
-@TableName("chat_message")
+@TableName(value = "chat_message", autoResultMap = true)
 public class ChatMessage {
 
     // 消息ID
@@ -24,6 +27,10 @@ public class ChatMessage {
 
     // 消息内容
     private String content;
+
+    // 消息附带的图片地址（JSON 数组，仅用户消息可能有）
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> images;
 
     // 创建时间
     private LocalDateTime createdAt;

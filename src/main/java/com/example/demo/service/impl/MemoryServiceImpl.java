@@ -108,8 +108,8 @@ public class MemoryServiceImpl implements MemoryService {
         SearchRequest request = SearchRequest.builder()
                 .query(query)
                 .topK(5)
-                // 根据实际 Embedding 模型调整，通常 0.65 ~ 0.75 之间较稳妥
-                .similarityThreshold(0.70)
+                // bge-m3 下同一事实的不同问法相似度通常在 0.6 左右，阈值过高会漏掉相关记忆
+                .similarityThreshold(0.60)
                 .filterExpression("userId == '" + userId + "'")
                 .build();
 
