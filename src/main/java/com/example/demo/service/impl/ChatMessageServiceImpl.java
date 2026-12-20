@@ -10,10 +10,17 @@ import com.example.demo.service.ChatMessageService;
 
 import org.springframework.stereotype.Service;
 
+import java.util.Collections;
 import java.util.List;
 
 @Service
 public class ChatMessageServiceImpl implements ChatMessageService {
+
+    /** 不传 limit 时默认返回最近 100 条 */
+    private static final int DEFAULT_LIMIT = 100;
+
+    /** 单次最多返回 300 条，避免一次拉太多 */
+    private static final int MAX_LIMIT = 300;
 
     private final ChatMessageMapper chatMessageMapper;
 
@@ -28,7 +35,7 @@ public class ChatMessageServiceImpl implements ChatMessageService {
     }
 
     @Override
-    public List<ChatMessage> getMessages(Long userId, Long sessionId) {
+    public List<ChatMessage> getMessages(Long userId, Long sessionId, Integer limit) {
 
         // 1. 验证会话是否属于当前用户
         LambdaQueryWrapper<ChatSession> sessionWrapper =
@@ -41,19 +48,22 @@ public class ChatMessageServiceImpl implements ChatMessageService {
                 chatSessionMapper.selectOne(sessionWrapper);
 
         if (session == null) {
-            throw new RuntimeException("会话不存在或无权访问");
+            throw new IllegalArgumentException("会话不存在或无权访问");
         }
 
-        // 2. 查询当前会话的全部消息
+        int size = limit == null || limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+
+        // 2. 先倒序取最近 size 条，再翻转成从旧到新的对话顺序
         LambdaQueryWrapper<ChatMessage> messageWrapper =
                 new LambdaQueryWrapper<>();
 
         messageWrapper.eq(ChatMessage::getSessionId, sessionId);
+        messageWrapper.orderByDesc(ChatMessage::getId);
+        messageWrapper.last("LIMIT " + size);
 
-        // 按消息创建时间升序排列
-        messageWrapper.orderByAsc(ChatMessage::getCreatedAt);
-        messageWrapper.orderByAsc(ChatMessage::getId);
+        List<ChatMessage> messages = chatMessageMapper.selectList(messageWrapper);
+        Collections.reverse(messages);
 
-        return chatMessageMapper.selectList(messageWrapper);
+        return messages;
     }
 }

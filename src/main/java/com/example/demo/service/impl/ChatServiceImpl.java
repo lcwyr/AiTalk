@@ -18,6 +18,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +57,7 @@ public class ChatServiceImpl implements ChatService {
     private final MemoryService memoryService;
     private final AiProperties aiProperties;
     private final ImageStorage imageStorage;
+    private final SyncMcpToolCallbackProvider toolCallbackProvider;
 
     public ChatServiceImpl(
             ChatClient.Builder builder,
@@ -63,13 +65,15 @@ public class ChatServiceImpl implements ChatService {
             ChatSessionMapper chatSessionMapper,
             MemoryService memoryService,
             AiProperties aiProperties,
-            ImageStorage imageStorage) {
+            ImageStorage imageStorage,
+            SyncMcpToolCallbackProvider toolCallbackProvider) {
         this.chatClient = builder.build();
         this.chatMessageMapper = chatMessageMapper;
         this.chatSessionMapper = chatSessionMapper;
         this.memoryService = memoryService;
         this.aiProperties = aiProperties;
         this.imageStorage = imageStorage;
+        this.toolCallbackProvider = toolCallbackProvider;
     }
 
     @Override
@@ -99,9 +103,7 @@ public class ChatServiceImpl implements ChatService {
         // 注意：这里不再包在数据库事务里，否则模型超时/报错会把用户消息一起回滚掉
         String response;
         try {
-            response = chatClient.prompt()
-                    .messages(messages)
-                    .options(OpenAiChatOptions.builder().model(resolvedModel))
+            response = buildRequestSpec(messages, resolvedModel)
                     .call()
                     .content();
         } catch (Exception e) {
@@ -143,9 +145,7 @@ public class ChatServiceImpl implements ChatService {
         // 完成/取消/出错都只落库一次
         AtomicBoolean saved = new AtomicBoolean(false);
 
-        return chatClient.prompt()
-                .messages(messages)
-                .options(OpenAiChatOptions.builder().model(resolvedModel))
+        return buildRequestSpec(messages, resolvedModel)
                 .stream()
                 .content()
                 .doOnNext(fullResponse::append)
@@ -171,6 +171,20 @@ public class ChatServiceImpl implements ChatService {
                     // 流式响应头早已发出，无法再改 HTTP 状态码，只能在流内推一段提示文本
                     return Flux.just(CHAT_FAILED_HINT);
                 });
+    }
+
+    /**
+     * 构建请求规格：动态指定模型，并按模型能力决定是否挂载 MCP 工具回调。
+     * 不支持工具调用的模型（如推理/翻译/视觉）不挂载，避免请求报错。
+     */
+    private ChatClient.ChatClientRequestSpec buildRequestSpec(List<Message> messages, String resolvedModel) {
+        ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
+                .messages(messages)
+                .options(OpenAiChatOptions.builder().model(resolvedModel));
+        if (aiProperties.supportsTools(resolvedModel)) {
+            spec.toolCallbacks(toolCallbackProvider.getToolCallbacks());
+        }
+        return spec;
     }
 
     /**

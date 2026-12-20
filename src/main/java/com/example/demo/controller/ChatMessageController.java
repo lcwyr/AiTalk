@@ -20,10 +20,11 @@ public class ChatMessageController {
         this.chatMessageService = chatMessageService;
     }
 
-    // 根据会话 ID 获取历史消息
+    // 根据会话 ID 获取历史消息（只返回最近的 limit 条，默认 100 条）
     @GetMapping("/{sessionId}")
     public Result<List<ChatMessage>> getMessages(
             @PathVariable Long sessionId,
+            @RequestParam(value = "limit", required = false) Integer limit,
             HttpServletRequest request) {
 
         Long userId = (Long) request.getAttribute("userId");
@@ -33,7 +34,7 @@ public class ChatMessageController {
         }
 
         List<ChatMessage> messages =
-                chatMessageService.getMessages(userId, sessionId);
+                chatMessageService.getMessages(userId, sessionId, limit);
 
         return Result.success("获取历史消息成功", messages);
     }

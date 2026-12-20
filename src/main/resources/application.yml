@@ -29,6 +29,29 @@ spring:
         use-tls: false
         initialize-schema: true
 
+    # MCP 客户端：通过 STDIO 启动联网搜索服务
+    mcp:
+      client:
+        stdio:
+          connections:
+            web-search:
+              # Windows 下 npx 是 .cmd 批处理，需用 cmd.exe /c 包装
+              command: cmd.exe
+              args:
+                - /c
+                - npx
+                - -y
+                - ai-search-mcp
+              env:
+                # 国内直连：自动走 bing → baidu → sogou，免代理
+                SEARCH_REGION: cn-zh
+                # 部分机器全局 npm 缓存目录无写权限，npx 会 EPERM；
+                # 指向用户目录下的可写缓存，避免后端启动时 MCP 初始化失败
+                npm_config_cache: ${user.home}/.aitalk-npm-cache
+        toolcallback:
+          enabled: true
+        request-timeout: 30s
+
 
   profiles:
     active: local
@@ -61,23 +84,28 @@ app:
 #      不确定的信息要如实说明，不要编造。
     # 可选模型，新增模型只需在这里追加，不需要改代码
     # type: text / reasoning / translate / vision / ocr
+    # supports-tools: 是否支持工具调用（MCP / Function Calling），未确认的模型保持 false
     models:
       - id: Qwen/Qwen2.5-7B-Instruct
         label: Qwen2.5 7B
         type: text
         description: 通用对话，速度快，默认模型
+        supports-tools: true
       - id: Qwen/Qwen2.5-14B-Instruct
         label: Qwen2.5 14B
         type: text
         description: 更强的理解与生成能力
+        supports-tools: true
       - id: Qwen/Qwen2.5-72B-Instruct
         label: Qwen2.5 72B
         type: text
         description: 旗舰效果，响应较慢
+        supports-tools: true
       - id: THUDM/GLM-4-9B-0414
         label: GLM-4 9B
         type: text
         description: 智谱 GLM-4 对话模型
+        supports-tools: true
       - id: THUDM/GLM-Z1-9B-0414
         label: GLM-Z1 9B 推理
         type: reasoning

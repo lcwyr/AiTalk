@@ -33,6 +33,9 @@ public class AiProperties {
 
         /** 模型描述 */
         private String description;
+
+        /** 是否支持工具调用（MCP / Function Calling） */
+        private boolean supportsTools;
     }
 
     /**
@@ -59,6 +62,14 @@ public class AiProperties {
             return modelId;
         }
         return defaultModel;
+    }
+
+    /**
+     * 判断模型是否支持工具调用（MCP / Function Calling）
+     */
+    public boolean supportsTools(String modelId) {
+        ModelInfo info = findModel(modelId);
+        return info != null && info.isSupportsTools();
     }
 
     /**
