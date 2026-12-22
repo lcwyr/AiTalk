@@ -25,6 +25,14 @@ public class User {
     @TableField("username")
     private String username;
 
+    /** 角色：user / admin */
+    @TableField("role")
+    private String role;
+
+    /** 账号状态：active / banned */
+    @TableField("status")
+    private String status;
+
     @TableField("created_at")
     private LocalDateTime createdAt;
 }

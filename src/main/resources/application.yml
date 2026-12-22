@@ -12,9 +12,9 @@ spring:
       # 单次模型调用的总超时（默认 60s，底层是 OkHttp 的 callTimeout，流式调用按全程计时）
       timeout: 5m
       chat:
-        model: Qwen/Qwen2.5-7B-Instruct
+        model: Qwen/Qwen2.5-14B-Instruct
         options:
-          temperature: 0.7
+          temperature: 0.3
 
       # 向量模型：把文字转化成向量
       embedding:
@@ -29,29 +29,49 @@ spring:
         use-tls: false
         initialize-schema: true
 
-    # MCP 客户端：通过 STDIO 启动联网搜索服务
+#    # MCP 客户端：通过 STDIO 启动联网搜索服务（Linux 容器环境）
+#    mcp:
+#      client:
+#        stdio:
+#          connections:
+#            web-search:
+#              command: ai-search-mcp
+#              args: []
+#              env:
+#                # 国内直连：实测当前 bing/sogou 限流、baidu 返回空，优先走 so360 并保留其他引擎兜底
+#                SEARCH_REGION: cn-zh
+#                SEARCH_ENGINE: so360,baidu,sogou,bing
+#        toolcallback:
+#          enabled: true
+#        request-timeout: 30s
+
+    # MCP 客户端：通过 STDIO 启动联网搜索服务（Windows 主机环境）
     mcp:
       client:
         stdio:
           connections:
             web-search:
-              # Windows 下 npx 是 .cmd 批处理，需用 cmd.exe /c 包装
+              # Windows 下 npx/ai-search-mcp 是 .cmd 批处理，必须用 cmd.exe /c 包装，
+              # 否则 Java ProcessBuilder 直接执行会报 CreateProcess error=2
               command: cmd.exe
               args:
                 - /c
-                - npx
-                - -y
-                - ai-search-mcp
+                - '${user.home}\.aitalk-mcp\node_modules\.bin\ai-search-mcp.cmd'
               env:
-                # 国内直连：自动走 bing → baidu → sogou，免代理
                 SEARCH_REGION: cn-zh
-                # 部分机器全局 npm 缓存目录无写权限，npx 会 EPERM；
-                # 指向用户目录下的可写缓存，避免后端启动时 MCP 初始化失败
-                npm_config_cache: ${user.home}/.aitalk-npm-cache
+                # 优先 so360，避免 baidu 排首位导致大量 baidu.com/link 跳转链接抓取超时
+                SEARCH_ENGINE: so360,bing,sogou,baidu
+                FETCH_MAX_LENGTH: "16000"
         toolcallback:
           enabled: true
-        request-timeout: 30s
+        request-timeout: 60s
 
+
+  # 启动时自动执行 schema.sql 建表（全部 IF NOT EXISTS，幂等，不破坏已有数据）
+  # Docker 部署的全新 MySQL 数据卷也能自动完成初始化
+  sql:
+    init:
+      mode: always
 
   profiles:
     active: local
@@ -74,17 +94,23 @@ app:
   upload:
     dir: uploads
   ai:
-    # 默认模型（前端未传 model 时使用）
-    default-model: Qwen/Qwen2.5-7B-Instruct
+    # 默认模型（前端未传 model 时使用；14B 在多步工具调用下比 7B 稳定得多）
+    default-model: Qwen/Qwen2.5-14B-Instruct
     system-prompt: >-
-      如实回答
+      你是 AiTalk 的 AI 助手，请使用简体中文回答。
+      【强制规则】你已配备联网搜索与网页抓取工具：search（检索链接和摘要）、fetch_page（打开指定链接或搜索结果 id 读取正文）、research（一键执行搜索+抓取多个网页+汇总证据）。
+      只要问题涉及新闻、时事、天气、价格、股价、比分、赛事结果、版本发布、政策，或包含"最新、最近、今天、现在、今年、目前"等时效性词语，必须通过工具调用机制真实调用联网工具，绝对不允许凭记忆直接回答，也不允许说"无法获取"来跳过搜索。
+      【工具选择与深读·关键】
+      - 如果用户询问具体数据、指标、参数、天气预报、股价、比分、排行榜、新闻详情等，优先调用 research，或者先调用 search 找到相关链接后再调用 fetch_page（传入结果 id 或 url，需要具体数值时不要使用 summary 截断模式）读取页面正文。
+      - search 返回的 snippet（摘要）通常很短或不含完整数据；当链接明显相关但摘要里没有直接数值或细节时，禁止直接回答"没有直接数据"或放弃作答，必须调用 fetch_page 打开最相关的 1～3 个链接读取正文，或换关键词调用 research/search。
+      【搜索词构造】新闻、要闻、赛事等日期敏感问题可把"今天/今日"改写成【当前时间】中的具体日期；天气、股价、文档、版本等实时查询不要机械强加完整中文日期（如"2026年12月22日"），避免把实时页面过滤掉。
+      【结果利用与新鲜度校验】
+      - 回答必须严格基于工具真实返回的摘要或网页正文中的事实，并注明来源。
+      - 引用前核对内容中的日期与【当前时间】：如果正文或摘要明确写着过往历史日期且与当前时效性问题冲突（例如用去年/往年的数据回答今天的天气），不得当作当前事实；对于未标注具体发布日期但明显是实时页面（如天气预报页、行情页）的正文数据，应正常采用并说明数据来源。
+      - 禁止凭记忆补全搜索/网页未返回的具体数值。
+      回答要准确、简洁、有条理；涉及代码时使用 Markdown 代码块。
+      仅当已实际调用搜索并尝试 fetch_page 或 research 深读（必要时更换关键词重试）后，确实仍未在正文中获取到有效数据时，才如实说明"未能获取到直接数据"。
 
-#      你是 AiTalk 的 AI 助手，请使用简体中文回答。
-#      回答要准确、简洁、有条理；涉及代码时使用 Markdown 代码块。
-#      不确定的信息要如实说明，不要编造。
-    # 可选模型，新增模型只需在这里追加，不需要改代码
-    # type: text / reasoning / translate / vision / ocr
-    # supports-tools: 是否支持工具调用（MCP / Function Calling），未确认的模型保持 false
     models:
       - id: Qwen/Qwen2.5-7B-Instruct
         label: Qwen2.5 7B
@@ -118,4 +144,3 @@ app:
         label: Qwen3-VL 8B
         type: vision
         description: 图文理解，支持多模态
-    

@@ -79,11 +79,18 @@ public class AuthController {
             return Result.error(404, "邮箱或者密码错误");
         }
 
-        String token = jwtUtil.generateToken(result.getId(), result.getEmail());
+        // 被封禁账号禁止登录
+        if ("banned".equals(result.getStatus())) {
+            return Result.error(ResultCode.FORBIDDEN.getCode(), "账号已被封禁，请联系管理员");
+        }
+
+        String role = result.getRole() == null ? "user" : result.getRole();
+        String token = jwtUtil.generateToken(result.getId(), result.getEmail(), role);
         LoginResponse response = new LoginResponse();
         response.setToken(token);
         response.setUserId(result.getId());
         response.setEmail(result.getEmail());
+        response.setRole(role);
         return Result.success("登录成功", response);
     }
 

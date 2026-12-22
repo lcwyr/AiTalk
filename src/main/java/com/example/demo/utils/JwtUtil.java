@@ -29,8 +29,13 @@ public class JwtUtil {
         this.expiration = expiration;
     }
 
-    // 生成 Token
+    // 生成 Token（兼容旧调用）
     public String generateToken(Long userId, String email) {
+        return generateToken(userId, email, "user");
+    }
+
+    // 生成 Token（带角色）
+    public String generateToken(Long userId, String email, String role) {
 
         long now = System.currentTimeMillis();
 
@@ -41,6 +46,9 @@ public class JwtUtil {
 
                 // 用户邮箱
                 .claim("email", email)
+
+                // 用户角色
+                .claim("role", role == null ? "user" : role)
 
                 // 签发时间
                 .issuedAt(new Date(now))
@@ -53,6 +61,17 @@ public class JwtUtil {
 
                 // 生成最终 Token
                 .compact();
+    }
+
+    // 从 Token 中获取角色
+    public String getRoleFromToken(String token) {
+        Object role = Jwts.parser()
+                .verifyWith(secretKey)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload()
+                .get("role");
+        return role == null ? "user" : role.toString();
     }
     // 解析 Token，获取用户 ID
     public Long getUserIdFromToken(String token) {

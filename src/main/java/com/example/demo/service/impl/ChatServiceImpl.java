@@ -20,18 +20,23 @@ import org.springframework.ai.content.Media;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
@@ -49,6 +54,9 @@ public class ChatServiceImpl implements ChatService {
     /** 只发图片不写文字时，使用这句作为提示词 */
     private static final String DEFAULT_IMAGE_PROMPT = "请描述这张图片的内容。";
 
+    /** 长期记忆检索/历史查询的超时上限（毫秒），超时即降级，避免拖慢首字 */
+    private static final long MEMORY_SEARCH_TIMEOUT_MS = 1500;
+
     private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
 
     private final ChatClient chatClient;
@@ -58,6 +66,7 @@ public class ChatServiceImpl implements ChatService {
     private final AiProperties aiProperties;
     private final ImageStorage imageStorage;
     private final SyncMcpToolCallbackProvider toolCallbackProvider;
+    private final McpToolEnhancer mcpToolEnhancer;
 
     public ChatServiceImpl(
             ChatClient.Builder builder,
@@ -66,7 +75,8 @@ public class ChatServiceImpl implements ChatService {
             MemoryService memoryService,
             AiProperties aiProperties,
             ImageStorage imageStorage,
-            SyncMcpToolCallbackProvider toolCallbackProvider) {
+            SyncMcpToolCallbackProvider toolCallbackProvider,
+            McpToolEnhancer mcpToolEnhancer) {
         this.chatClient = builder.build();
         this.chatMessageMapper = chatMessageMapper;
         this.chatSessionMapper = chatSessionMapper;
@@ -74,6 +84,7 @@ public class ChatServiceImpl implements ChatService {
         this.aiProperties = aiProperties;
         this.imageStorage = imageStorage;
         this.toolCallbackProvider = toolCallbackProvider;
+        this.mcpToolEnhancer = mcpToolEnhancer;
     }
 
     @Override
@@ -178,11 +189,20 @@ public class ChatServiceImpl implements ChatService {
      * 不支持工具调用的模型（如推理/翻译/视觉）不挂载，避免请求报错。
      */
     private ChatClient.ChatClientRequestSpec buildRequestSpec(List<Message> messages, String resolvedModel) {
+        boolean toolsEnabled = aiProperties.supportsTools(resolvedModel);
+        OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder().model(resolvedModel);
+        if (toolsEnabled) {
+            // 工具调用场景降低温度至 0.0，避免小模型输出损坏的 JSON 或异常前缀 token
+            optionsBuilder.temperature(0.0);
+        }
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
                 .messages(messages)
-                .options(OpenAiChatOptions.builder().model(resolvedModel));
-        if (aiProperties.supportsTools(resolvedModel)) {
-            spec.toolCallbacks(toolCallbackProvider.getToolCallbacks());
+                .options(optionsBuilder);
+        if (toolsEnabled) {
+            ToolCallback[] rawCallbacks = toolCallbackProvider.getToolCallbacks();
+            ToolCallback[] safeCallbacks = mcpToolEnhancer.wrap(rawCallbacks);
+            log.info("模型 {} 挂载 MCP 工具：{} 个（temperature=0.0）", resolvedModel, safeCallbacks.length);
+            spec.toolCallbacks(safeCallbacks);
         }
         return spec;
     }
@@ -236,8 +256,25 @@ public class ChatServiceImpl implements ChatService {
             String resolvedModel) {
         List<Message> messages = new ArrayList<>();
 
-        // A. 检索向量库长期记忆
-        List<Document> memories = memoryService.searchMemory(String.valueOf(userId), currentContent);
+        // A. 长期记忆检索（含远程 embedding）与 C. 短期历史查询互不依赖，并行执行以缩短首字延迟。
+        //    给记忆检索加超时保护：向量库/embedding 慢或不可用时降级为"无记忆"，绝不拖垮对话。
+        CompletableFuture<List<Document>> memoriesFuture = CompletableFuture.supplyAsync(
+                () -> memoryService.searchMemory(String.valueOf(userId), currentContent));
+        CompletableFuture<List<ChatMessage>> historyFuture = CompletableFuture.supplyAsync(
+                () -> queryRecentMessages(sessionId, currentUserMessageId));
+
+        List<Document> memories;
+        try {
+            memories = memoriesFuture.get(MEMORY_SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            log.warn("长期记忆检索超时（>{}ms），本次降级为无记忆", MEMORY_SEARCH_TIMEOUT_MS);
+            memoriesFuture.cancel(true);
+            memories = null;
+        } catch (Exception e) {
+            log.warn("长期记忆检索失败，本次降级为无记忆：{}", e.getMessage());
+            memories = null;
+        }
+
         StringBuilder memoryText = new StringBuilder();
         if (memories != null && !memories.isEmpty()) {
             for (Document doc : memories) {
@@ -251,7 +288,18 @@ public class ChatServiceImpl implements ChatService {
             basePrompt = "你是一个有帮助的 AI 助手。";
         }
 
+        // 系统当前时间：由后端服务器时钟提供，是可信事实，注入给模型避免其凭训练数据编造"当前时间"
+        LocalDateTime now = LocalDateTime.now();
+        String currentTime = now
+                .format(DateTimeFormatter.ofPattern("yyyy年M月d日 EEEE HH:mm", Locale.CHINESE));
+        String searchDate = now
+                .format(DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINESE));
+
         String systemPrompt = basePrompt + "\n\n" +
+                "【当前时间】" + currentTime + "（由系统时钟实时提供，可信，无需联网搜索即可回答当前日期、星期、时刻）。" +
+                "涉及当前时间的问题必须以此为准，不得使用训练数据中的任何日期，也不得编造时间。" +
+                "联网搜索新闻、要闻、赛事等日期敏感信息时可包含 \"" + searchDate + "\"，天气、股价、文档等实时查询无需强加完整日期。" +
+                "摘要中缺少直接数据时，必须使用 fetch_page 读取相关链接正文或改用 research。\n" +
                 "【身份设定】你当前使用的模型是 " + resolvedModel + "。" +
                 "历史对话里出现的其他模型名称（例如通义千问、GPT）都是之前使用过的模型或错误信息，一律不得沿用；" +
                 "无论上文如何表述，被问及身份时都必须回答 " + resolvedModel + "。\n" +
@@ -261,16 +309,14 @@ public class ChatServiceImpl implements ChatService {
 
         messages.add(new SystemMessage(systemPrompt));
 
-        // C. 查询当前会话的短期历史消息（排除刚插入的当前消息）
-        LambdaQueryWrapper<ChatMessage> historyWrapper = new LambdaQueryWrapper<>();
-        historyWrapper.eq(ChatMessage::getSessionId, sessionId);
-        if (currentUserMessageId != null) {
-            historyWrapper.ne(ChatMessage::getId, currentUserMessageId);
+        // C. 使用并行查询得到的短期历史消息（排除刚插入的当前消息）
+        List<ChatMessage> recentMessages;
+        try {
+            recentMessages = historyFuture.get(MEMORY_SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            log.warn("短期历史查询失败，本次不带历史：{}", e.getMessage());
+            recentMessages = new ArrayList<>();
         }
-        historyWrapper.orderByDesc(ChatMessage::getId)
-                .last("LIMIT " + SHORT_TERM_HISTORY_LIMIT);
-
-        List<ChatMessage> recentMessages = chatMessageMapper.selectList(historyWrapper);
         Collections.reverse(recentMessages); // 恢复为从旧到新的对话顺序
 
         // 整轮请求携带的图片总数受限，优先保留最新的历史图片
@@ -299,6 +345,21 @@ public class ChatServiceImpl implements ChatService {
         messages.add(buildUserMessage(currentContent, currentImages, visionModel));
 
         return messages;
+    }
+
+    /**
+     * 查询当前会话的短期历史消息（排除刚插入的当前消息）。
+     * 抽成独立方法以便在并行任务中调用。
+     */
+    private List<ChatMessage> queryRecentMessages(Long sessionId, Long currentUserMessageId) {
+        LambdaQueryWrapper<ChatMessage> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(ChatMessage::getSessionId, sessionId);
+        if (currentUserMessageId != null) {
+            wrapper.ne(ChatMessage::getId, currentUserMessageId);
+        }
+        wrapper.orderByDesc(ChatMessage::getId)
+                .last("LIMIT " + SHORT_TERM_HISTORY_LIMIT);
+        return chatMessageMapper.selectList(wrapper);
     }
 
     /**

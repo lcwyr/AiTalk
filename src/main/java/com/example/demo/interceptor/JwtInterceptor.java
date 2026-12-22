@@ -46,8 +46,9 @@ public class JwtInterceptor implements HandlerInterceptor {
         // 6. 从 Token 中解析用户 ID
         Long userId = jwtUtil.getUserIdFromToken(token);
 
-        // 7. 将用户 ID 保存到 request 中
+        // 7. 将用户 ID 和角色保存到 request 中
         request.setAttribute("userId", userId);
+        request.setAttribute("role", jwtUtil.getRoleFromToken(token));
 
         return true;
     }

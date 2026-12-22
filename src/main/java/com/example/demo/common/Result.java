@@ -20,7 +20,7 @@ public class Result<T> {
         return new Result<>(200, msg, data);
     }
 
-    // 失败
+    // 失败7
     public static <T> Result<T> error(Integer code, String msg) {
         return new Result<>(code, msg, null);
     }

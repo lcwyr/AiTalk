@@ -16,4 +16,7 @@ public class LoginResponse {
 
     // 用户邮箱
     private String email;
+
+    // 角色：user / admin
+    private String role;
 }
